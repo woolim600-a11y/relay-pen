@@ -2,7 +2,7 @@
 
 한 사람이 시작하고, 모두가 이어 쓰는 이야기. **RELAY PEN**은 투표 채택방(`vote`)과 선착순 턴제방(`turn`)을 지원하는 릴레이 소설 웹앱입니다.
 
-- 프로덕션: https://relay-pen.vercel.app/
+- 프로덕션: https://relay-pen-gold.vercel.app/
 - 저장소: https://github.com/woolim600-a11y/relay-pen
 - 백엔드: Firebase Auth (이메일/비밀번호 + Google) · Cloud Firestore (asia-northeast3 서울)
 

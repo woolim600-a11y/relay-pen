@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://relay-pen.vercel.app/sitemap.xml
+Sitemap: https://relay-pen-gold.vercel.app/sitemap.xml
