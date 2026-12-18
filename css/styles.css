@@ -1155,7 +1155,8 @@ main {
   .stat .lbl { font-size: 11px; }
   .hero { padding: 26px 0 18px; gap: 20px; }
   .hero p.lead { font-size: 14.5px; margin-bottom: 22px; }
-  .hero-cta .btn { flex: 1; min-width: 140px; }
+  .hero-cta { flex-direction: column; align-items: stretch; }
+  .hero-cta .btn { width: 100%; flex: none; }
   .room-hero { padding: 22px 20px 20px; border-radius: 20px; }
   .prologue-card, .chapter { padding: 20px 18px 18px; }
   .story-body { font-size: 15.5px; line-height: 2; }
