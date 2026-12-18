@@ -1,0 +1,22 @@
+{
+  "name": "RELAY PEN — 함께 쓰는 릴레이 소설",
+  "short_name": "RELAY PEN",
+  "description": "한 사람이 시작하고 모두가 이어 쓰는 릴레이 소설 플랫폼. 투표 채택방과 선착순 턴제방에서 다음 챕터를 함께 써 보세요.",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "categories": ["books", "entertainment", "social"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "이야기 서재", "short_name": "서재", "url": "/#/", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

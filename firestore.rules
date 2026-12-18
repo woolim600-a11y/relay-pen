@@ -1,0 +1,167 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ============ helpers ============
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['woolim600@gmail.com', 'atelier.select.kr@gmail.com'];
+    }
+    function getRoom(roomId) {
+      return get(/databases/$(database)/documents/rooms/$(roomId)).data;
+    }
+
+    // ============ settings (donation account etc.) ============
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ============ users & pens ============
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.pens == 2
+        && request.resource.data.role == 'user'
+        && request.resource.data.email == request.auth.token.email;
+      // self: may only deduct exactly 1 pen (spending) or edit profile fields; admin: anything (pen grants)
+      allow update: if isAdmin()
+        || (isSignedIn()
+            && request.auth.uid == uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pens', 'updatedAt', 'displayName', 'bio', 'photoURL'])
+            && (request.resource.data.pens == resource.data.pens
+                || (request.resource.data.pens == resource.data.pens - 1 && resource.data.pens >= 1)));
+      allow delete: if isAdmin();
+    }
+
+    // ============ rooms ============
+    match /rooms/{roomId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.mode in ['vote', 'turn']
+        && request.resource.data.status == 'open'
+        && request.resource.data.round == 1
+        && request.resource.data.chapterCount == 0
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 2 && request.resource.data.title.size() <= 60
+        && request.resource.data.theme is string
+        && request.resource.data.theme.size() >= 2 && request.resource.data.theme.size() <= 200
+        && request.resource.data.prologue is string
+        && request.resource.data.prologue.size() >= 20 && request.resource.data.prologue.size() <= 3000;
+      allow update: if isAdmin()
+        // owner: finalize round, close/reopen, deadline, writers/participants
+        || (isSignedIn()
+            && resource.data.ownerId == request.auth.uid
+            && request.resource.data.ownerId == resource.data.ownerId
+            && request.resource.data.mode == resource.data.mode
+            && request.resource.data.createdAt == resource.data.createdAt)
+        // turn-mode writer: append one chapter, cannot follow themselves
+        || (isSignedIn()
+            && resource.data.mode == 'turn'
+            && resource.data.status == 'open'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['chapterCount', 'lastWriterId', 'lastWriterName', 'participantCount', 'writers', 'status', 'updatedAt'])
+            && request.resource.data.chapterCount == resource.data.chapterCount + 1
+            && request.resource.data.lastWriterId == request.auth.uid
+            && resource.data.lastWriterId != request.auth.uid
+            && (request.resource.data.status == resource.data.status
+                || (request.resource.data.status == 'closed' && request.resource.data.chapterCount >= resource.data.targetChapters)));
+      allow delete: if isAdmin();
+
+      // ---- chapters ----
+      match /chapters/{chapterId} {
+        allow read: if true;
+        allow create: if isSignedIn()
+          && request.resource.data.index == getRoom(roomId).chapterCount + 1
+          && request.resource.data.content is string
+          && request.resource.data.content.size() >= 10 && request.resource.data.content.size() <= 5000
+          && ((request.resource.data.source == 'turn'
+                && request.resource.data.authorId == request.auth.uid
+                && getRoom(roomId).mode == 'turn'
+                && getRoom(roomId).status == 'open'
+                && getRoom(roomId).lastWriterId != request.auth.uid)
+              || (request.resource.data.source == 'vote'
+                && getRoom(roomId).mode == 'vote'
+                && getRoom(roomId).status == 'open'
+                && (getRoom(roomId).ownerId == request.auth.uid || isAdmin())));
+        allow update, delete: if isAdmin();
+      }
+
+      // ---- vote-mode candidate chapters ----
+      match /candidates/{candidateId} {
+        allow read: if true;
+        allow create: if isSignedIn()
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.voteCount == 0
+          && request.resource.data.round == getRoom(roomId).round
+          && getRoom(roomId).mode == 'vote'
+          && getRoom(roomId).status == 'open'
+          && request.resource.data.title is string
+          && request.resource.data.title.size() >= 2 && request.resource.data.title.size() <= 80
+          && request.resource.data.content is string
+          && request.resource.data.content.size() >= 10 && request.resource.data.content.size() <= 3000;
+        // any signed-in reader may add +1 vote; admin may moderate
+        allow update: if isAdmin()
+          || (isSignedIn()
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voteCount'])
+              && request.resource.data.voteCount == resource.data.voteCount + 1
+              && resource.data.round == getRoom(roomId).round
+              && getRoom(roomId).mode == 'vote'
+              && getRoom(roomId).status == 'open');
+        allow delete: if isAdmin();
+
+        match /votes/{uid} {
+          allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+          allow write: if isAdmin();
+        }
+      }
+
+      // ---- one vote record per user per room, stamped with round ----
+      match /votes/{uid} {
+        allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+        allow create: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.round == getRoom(roomId).round
+          && request.resource.data.candidateId is string
+          && getRoom(roomId).mode == 'vote'
+          && getRoom(roomId).status == 'open';
+        allow update: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.round == getRoom(roomId).round
+          && request.resource.data.round > resource.data.round
+          && request.resource.data.candidateId is string
+          && getRoom(roomId).mode == 'vote'
+          && getRoom(roomId).status == 'open';
+        allow delete: if isAdmin();
+      }
+    }
+
+    // ============ pen donation requests ============
+    match /pen_requests/{reqId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.pens is int
+        && request.resource.data.pens >= 1 && request.resource.data.pens <= 1000
+        && request.resource.data.amount is number
+        && request.resource.data.amount >= 0
+        && request.resource.data.depositorName is string
+        && request.resource.data.depositorName.size() >= 1 && request.resource.data.depositorName.size() <= 40
+        && request.resource.data.memo is string
+        && request.resource.data.memo.size() <= 300;
+      allow update, delete: if isAdmin();
+    }
+
+    // ============ default deny ============
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
