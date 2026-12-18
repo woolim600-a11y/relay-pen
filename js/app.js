@@ -11,7 +11,7 @@ import {
 import {
   getFirestore, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
   onSnapshot, query, where, orderBy, limit, serverTimestamp, runTransaction, Timestamp,
-  arrayUnion
+  arrayUnion, deleteField
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
 /* ---------- Firebase project config ---------- */
@@ -1626,7 +1626,8 @@ function renderAdmin() {
     '<div class="view admin-view">' +
       '<button class="back-link" type="button" onclick="RP.go(\'#/\')">← 이야기 서재로</button>' +
       '<div class="admin-head"><div><div class="modal-kicker">Master Console</div><h1>🛠 관리자 패널</h1></div>' +
-        '<div style="color:var(--muted);font-size:12.5px">' + esc(state.user.email || "") + " · 마스터 계정</div></div>" +
+        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div style="color:var(--muted);font-size:12.5px">' + esc(state.user.email || "") + " · 마스터 계정</div>" +
+        (location.hash.indexOf("cleanup") !== -1 ? '<button class="btn btn-danger btn-sm" type="button" onclick="RP.runCleanup()">🧹 QA 테스트 데이터 정리</button>' : "") + "</div></div>" +
       '<div class="admin-tabs">' +
         '<button class="admin-tab' + (tab === "requests" ? " active" : "") + '" type="button" onclick="RP.setAdminTab(\'requests\')">후원 요청' + (pending.length ? " (" + pending.length + ")" : "") + "</button>" +
         '<button class="admin-tab' + (tab === "settings" ? " active" : "") + '" type="button" onclick="RP.setAdminTab(\'settings\')">계좌 설정</button>' +
@@ -1766,6 +1767,69 @@ async function adminDeleteCandidate(roomId, candId) {
   } catch (e) { console.error(e); toast(friendlyError(e), "error"); }
 }
 
+/* ---------- temporary QA cleanup (removed after verification) ---------- */
+async function runCleanup() {
+  if (!isAdminUser()) { toast("관리자만 실행할 수 있습니다.", "error"); return; }
+  const ok = await confirmDialog("QA 테스트 데이터 정리", "테스트 계정 데이터와 후원 요청, 테스트 챕터·후보·투표, QA 테스트 방을 삭제하고 시드 방 2개를 초기 상태로 되돌립니다.", "정리 실행", true);
+  if (!ok) return;
+  const log = [];
+  try {
+    const usersSnap = await getDocs(query(collection(db, "users"), where("email", "==", "relaypen.tester1@example.com")));
+    for (let i = 0; i < usersSnap.docs.length; i++) {
+      const u = usersSnap.docs[i];
+      const uid = u.id;
+      const cSnap = await getDocs(query(collection(db, "rooms", "seed-vote-704", "candidates"), where("authorId", "==", uid)));
+      for (let j = 0; j < cSnap.docs.length; j++) await deleteDoc(cSnap.docs[j].ref);
+      try { await deleteDoc(doc(db, "rooms", "seed-vote-704", "votes", uid)); } catch (e) {}
+      const qSnap = await getDocs(query(collection(db, "pen_requests"), where("uid", "==", uid)));
+      for (let j = 0; j < qSnap.docs.length; j++) await deleteDoc(qSnap.docs[j].ref);
+      await deleteDoc(u.ref);
+      log.push("테스트 계정 데이터 삭제");
+    }
+    const voteRoomRef = doc(db, "rooms", "seed-vote-704");
+    const chSnap = await getDocs(collection(db, "rooms", "seed-vote-704", "chapters"));
+    for (let j = 0; j < chSnap.docs.length; j++) await deleteDoc(chSnap.docs[j].ref);
+    await updateDoc(voteRoomRef, {
+      round: 1, chapterCount: 0,
+      roundDeadline: Timestamp.fromDate(new Date("2026-12-21T14:59:00Z")),
+      lastAdopted: deleteField(),
+      participantCount: 3,
+      writers: ["seed-author-a", "seed-author-b", "seed-author-c"],
+      updatedAt: Timestamp.fromDate(new Date("2026-12-18T13:40:00Z"))
+    });
+    const turnRoomRef = doc(db, "rooms", "seed-turn-store");
+    const chSnap2 = await getDocs(collection(db, "rooms", "seed-turn-store", "chapters"));
+    for (let j = 0; j < chSnap2.docs.length; j++) { if ((chSnap2.docs[j].data().index || 0) >= 4) await deleteDoc(chSnap2.docs[j].ref); }
+    await updateDoc(turnRoomRef, {
+      chapterCount: 3, lastWriterId: "seed-writer-3", lastWriterName: "종이 달력",
+      participantCount: 3, writers: ["seed-writer-1", "seed-writer-2", "seed-writer-3"], status: "open",
+      updatedAt: Timestamp.fromDate(new Date("2026-12-18T13:10:00Z"))
+    });
+    await setDoc(doc(db, "settings", "donation"), {
+      bankName: "", accountNumber: "", accountHolder: "",
+      notice: "입금 후 '후원 신청하기'를 눌러 주세요. 입금자명이 확인되는 대로 펜이 지급됩니다.",
+      updatedAt: serverTimestamp(), updatedBy: ""
+    }, { merge: true });
+    if (state.user) await updateDoc(doc(db, "users", state.user.uid), { pens: 2, updatedAt: serverTimestamp() });
+    const roomsSnap = await getDocs(collection(db, "rooms"));
+    for (let i = 0; i < roomsSnap.docs.length; i++) {
+      const r = roomsSnap.docs[i];
+      if (r.id !== "seed-vote-704" && r.id !== "seed-turn-store") {
+        const subNames = ["chapters", "candidates", "votes"];
+        for (let k = 0; k < subNames.length; k++) {
+          const s = await getDocs(collection(db, "rooms", r.id, subNames[k]));
+          for (let j = 0; j < s.docs.length; j++) await deleteDoc(s.docs[j].ref);
+        }
+        await deleteDoc(r.ref);
+        log.push("QA 방 삭제");
+      }
+    }
+    log.push("시드 방 초기화 · 계좌 설정 초기화");
+    toast("QA 테스트 데이터 정리 완료: " + log.join(", "), "good");
+    renderAdmin();
+  } catch (e) { console.error(e); toast("정리 오류: " + friendlyError(e), "error"); }
+}
+
 /* ============================================================
    MISC UI actions
    ============================================================ */
@@ -1877,7 +1941,8 @@ window.RP = {
   adminToggleRoomStatus: adminToggleRoomStatus,
   adminDeleteRoom: adminDeleteRoom,
   adminDeleteChapter: adminDeleteChapter,
-  adminDeleteCandidate: adminDeleteCandidate
+  adminDeleteCandidate: adminDeleteCandidate,
+  runCleanup: runCleanup
 };
 
 /* header/tabbar static handlers */
